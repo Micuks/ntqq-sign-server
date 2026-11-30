@@ -62,7 +62,44 @@ docker run -p 8080:8080 ntqq-sign-server
 
 The Dockerfile downloads QQ Linux automatically during build.
 
-## Lagrange.Core Configuration
+## Client Configuration
+
+Drop-in self-hosted replacement for `https://sign.lagrangecore.org` — no whitelist or token required.
+
+### Lagrange.Milky (`LagrangeDev/Lagrange.Core`)
+
+```jsonc
+{
+  "Core": {
+    "Signer": {
+      "Url": "http://YOUR_HOST:8080/api",
+      "Token": ""
+    }
+  }
+}
+```
+
+### Yogurt (`LagrangeDev/acidify`)
+
+```jsonc
+{
+  "protocol": {
+    "os": "Linux",
+    "signApiUrl": "http://YOUR_HOST:8080/",
+    "pcLagrangeSignToken": ""
+  }
+}
+```
+
+### LagrangeGo (`LagrangeDev/LagrangeGo`)
+
+```go
+qqclient.UseSignProvider(
+    sign.NewSigner(logger.Debugf, "", "http://YOUR_HOST:8080/api/sign/sec-sign"),
+)
+```
+
+### Lagrange.Core (Legacy v1)
 
 Set `SignServerUrl` in `appsettings.json` to this server's root URL.
 Lagrange.Core will then POST sign requests to `{SignServerUrl}` and GET
@@ -74,13 +111,13 @@ app-info from `{SignServerUrl}/api/sign/appinfo`.
 }
 ```
 
-Both the root `POST /` and `POST /api/sign/<version>` endpoints accept sign
-requests, so URLs of the form `http://host:port/api/sign/39038` also work —
-drop-in compatible with the public `sign.lagrangecore.org` service.
+Both the root `POST /` and `POST /api/sign/<version>` endpoints accept legacy sign
+requests, while `POST /api/sign/sec-sign` (and `/sign/sec-sign`) serve the
+Lagrange V2 `sec-sign` schema.
 
 ## API
 
-### Sign a packet
+### Sign a packet (Legacy v1)
 
 ```
 POST /
@@ -105,9 +142,9 @@ Response:
 
 `GET /?cmd=...&seq=...&src=...` is also accepted (same parameters as query string).
 
-#### LagrangeGo (`sec-sign`) compatibility
+### Lagrange V2 (`sec-sign`) compatibility
 
-`POST /api/sign/sec-sign` (or any request using `command` / `body` fields) returns the `LagrangeGo` schema directly:
+`POST /api/sign/sec-sign` (or `/sign/sec-sign`, or any request using `command` / `body` fields) returns the Lagrange V2 schema used by `Lagrange.Milky`, `Yogurt (acidify)`, and `LagrangeGo`:
 
 ```
 POST /api/sign/sec-sign
