@@ -392,9 +392,10 @@ def create_app(
         allow_reuse_address = True
 
     class SignHandler(BaseHTTPRequestHandler):
-        server_version = "NTQQSignServer/1.0"
+        server_version = "NTQQSignServer/1.1"
 
         def do_POST(self):
+            parsed = urllib.parse.urlparse(self.path)
             content_len = int(self.headers.get('Content-Length', 0))
             body = self.rfile.read(content_len)
             try:
@@ -402,7 +403,7 @@ def create_app(
             except json.JSONDecodeError:
                 self._json_response({"error": "invalid JSON body"}, 400)
                 return
-            self._handle_sign(params)
+            self._handle_sign(params, path=parsed.path)
 
         def do_GET(self):
             parsed = urllib.parse.urlparse(self.path)
@@ -417,16 +418,19 @@ def create_app(
                 self._handle_stats()
                 return
             params = dict(urllib.parse.parse_qsl(parsed.query))
-            self._handle_sign(params)
+            self._handle_sign(params, path=path)
 
-        def _handle_sign(self, params: dict):
-            cmd = params.get("cmd", "")
+        def _handle_sign(self, params: dict, path: str = ""):
+            # Support both Lagrange.Core ({cmd, seq, src}) and LagrangeGo sec-sign ({command, seq, body})
+            is_sec_sign = "sec-sign" in path or ("command" in params or "body" in params)
+            cmd = params.get("cmd") or params.get("command") or ""
             try:
                 seq = int(params.get("seq", 0))
             except (TypeError, ValueError):
                 self._json_response({"error": "seq must be int"}, 400)
                 return
-            src_hex = params.get("src", "") or ""
+            src_hex = params.get("src") if "src" in params else params.get("body", "")
+            src_hex = src_hex or ""
 
             if not cmd:
                 self._json_response({"error": "missing cmd"}, 400)
@@ -443,6 +447,20 @@ def create_app(
             except Exception as e:
                 log.exception("sign failed for cmd=%s src_len=%d", cmd, len(src))
                 self._json_response({"error": str(e)}, 500)
+                return
+
+            if is_sec_sign:
+                self._json_response({
+                    "code": 0,
+                    "message": "",
+                    "platform": platform,
+                    "version": version,
+                    "value": {
+                        "sec_sign": result["sign"],
+                        "sec_extra": result["extra"],
+                        "sec_token": result["token"],
+                    },
+                })
                 return
 
             self._json_response({

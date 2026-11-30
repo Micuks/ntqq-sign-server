@@ -155,6 +155,20 @@ class TestRun:
         self.check("concurrent signs produce distinct outputs",
                    len(signs) > 1, f"unique={len(signs)}")
 
+    def test_sec_sign_lagrange_go(self):
+        code, data = http(
+            f"{self.base_url}/api/sign/sec-sign",
+            method="POST",
+            body={"command": "wtlogin.trans_emp", "seq": 1, "body": "00"},
+        )
+        self.check("POST /api/sign/sec-sign returns 200", code == 200, f"got {code}: {data}")
+        self.check("sec-sign has code=0", data.get("code") == 0, f"got {data}")
+        value = data.get("value", {})
+        sig_hex = value.get("sec_sign", "")
+        self.check("sec-sign has non-empty sec_sign", len(sig_hex) >= 32, f"sec_sign={sig_hex!r}")
+        self.check("sec-sign has sec_extra and sec_token keys",
+                   "sec_extra" in value and "sec_token" in value, f"value={value}")
+
     def run_all(self):
         for name in [
             "test_health",
@@ -163,6 +177,7 @@ class TestRun:
             "test_sign_post",
             "test_sign_get",
             "test_sign_empty_src",
+            "test_sec_sign_lagrange_go",
             "test_missing_cmd",
             "test_bad_hex",
             "test_bad_json",

@@ -105,6 +105,33 @@ Response:
 
 `GET /?cmd=...&seq=...&src=...` is also accepted (same parameters as query string).
 
+#### LagrangeGo (`sec-sign`) compatibility
+
+`POST /api/sign/sec-sign` (or any request using `command` / `body` fields) returns the `LagrangeGo` schema directly:
+
+```
+POST /api/sign/sec-sign
+Content-Type: application/json
+
+{"command": "wtlogin.trans_emp", "seq": 1, "body": "0A0B0C..."}
+```
+
+Response:
+
+```json
+{
+  "code": 0,
+  "message": "",
+  "platform": "Linux",
+  "version": "3.2.36-55123",
+  "value": {
+    "sec_sign": "AABB...",
+    "sec_extra": "CCDD...",
+    "sec_token": "EEFF..."
+  }
+}
+```
+
 ### Health, version, and stats
 
 ```
