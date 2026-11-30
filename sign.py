@@ -13,6 +13,7 @@ import sys
 import struct
 import json
 import mmap
+import re
 import threading
 import time
 from ctypes import c_char_p, c_ubyte, c_uint, c_int, c_longlong, POINTER, CFUNCTYPE
@@ -28,10 +29,14 @@ DEFAULT_HOST = "0.0.0.0"
 # Known signing function offsets per QQ version
 # Format: "major.minor.patch-build" -> offset
 KNOWN_OFFSETS = {
+    "3.2.36-55123": 0x69225AC,
     "3.2.27-47354": 0x56D81D1,
     "3.2.19-39038": 0x5ADE220,
     "3.2.18-36497": 0x59660D0,
 }
+
+DEFAULT_VERSION = "3.2.36-55123"
+DEFAULT_SUB_APPID = 537404659
 
 
 # --- Offset auto-detection ---
@@ -135,6 +140,40 @@ def get_qq_version(qq_dir: str):
         return None
     with open(pkg_path) as f:
         return json.load(f).get("version")
+
+
+def get_qq_appid(qq_dir: str):
+    """Read Linux NTQQ protocol SubAppId from appid.txt, major.node, or package.json."""
+    app_dirs = [os.path.join(qq_dir, "resources", "app"), qq_dir]
+    for d in app_dirs:
+        appid_txt = os.path.join(d, "appid.txt")
+        if os.path.exists(appid_txt):
+            try:
+                val = int(open(appid_txt).read().strip())
+                if val > 0:
+                    return val
+            except (OSError, ValueError):
+                pass
+        major_path = os.path.join(d, "major.node")
+        if os.path.exists(major_path):
+            try:
+                with open(major_path, "rb") as f:
+                    with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+                        m = re.search(rb"QQAppId/(\d+)", mm)
+                        if m:
+                            return int(m.group(1))
+            except (OSError, ValueError):
+                pass
+        pkg_path = os.path.join(d, "package.json")
+        if os.path.exists(pkg_path):
+            try:
+                with open(pkg_path) as f:
+                    appid = json.load(f).get("appid", {}).get("linux")
+                if appid:
+                    return int(appid)
+            except (OSError, ValueError, TypeError, AttributeError):
+                pass
+    return None
 
 
 # --- Native signing via ctypes ---
@@ -302,16 +341,19 @@ class NativeSignProvider:
             "total_native_ms": round(self._total_native_ms, 2),
         }
 
-    def self_test(self) -> None:
+    def self_test(self) -> int:
         """Issue a warm-up sign call to confirm the native function is callable.
 
         Raises if the call fails or output looks invalid.
+        Returns the produced signature length in bytes.
         """
         result = self.sign("wtlogin.login", 1, b"\x00")
         sign_hex = result["sign"]
         if not sign_hex or len(sign_hex) < 8:
             raise RuntimeError(f"Self-test failed: sign output too short ({sign_hex!r})")
-        log.info("self-test ok: sign[:16]=%s...", sign_hex[:16])
+        sign_len = len(sign_hex) // 2
+        log.info("self-test ok: sign_len=%dB sign[:16]=%s...", sign_len, sign_hex[:16])
+        return sign_len
 
     @staticmethod
     def _build_libsymbols(output_path: str):
@@ -331,7 +373,12 @@ class NativeSignProvider:
 
 # --- HTTP Server ---
 
-def create_app(provider: NativeSignProvider, platform: str = "Linux", version: str = "3.2.27-47354"):
+def create_app(
+    provider: NativeSignProvider,
+    platform: str = "Linux",
+    version: str = DEFAULT_VERSION,
+    sub_appid: int = DEFAULT_SUB_APPID,
+):
     """Create HTTP app with Lagrange.Core compatible API."""
     from http.server import HTTPServer, BaseHTTPRequestHandler
     import urllib.parse
@@ -419,8 +466,8 @@ def create_app(provider: NativeSignProvider, platform: str = "Linux", version: s
                 "PackageName": "com.tencent.qq",
                 "WtLoginSdk": "nt.wtlogin.0.0.1",
                 "AppId": 1600001615,
-                "SubAppId": 537341034,
-                "AppIdQrCode": 537341034,
+                "SubAppId": sub_appid,
+                "AppIdQrCode": sub_appid,
                 "AppClientVersion": 13172,
                 "MainSigMap": 169742560,
                 "SubSigMap": 0,
@@ -464,20 +511,21 @@ def main():
     parser = argparse.ArgumentParser(description="NTQQ Sign Server for Lagrange.Core")
     parser.add_argument("--wrapper", default="./wrapper.node", help="Path to wrapper.node")
     parser.add_argument("--offset", type=lambda x: int(x, 0), default=None,
-                        help="Signing function offset (hex, e.g. 0x56D81D1). Auto-detected if not specified.")
+                        help="Signing function offset (hex, e.g. 0x69225AC). Auto-detected if not specified.")
     parser.add_argument("--host", default=DEFAULT_HOST, help=f"Listen host (default: {DEFAULT_HOST})")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"Listen port (default: {DEFAULT_PORT})")
-    parser.add_argument("--qq-dir", default=None, help="QQ installation directory (for version detection)")
-    parser.add_argument("--version", default=None, help="QQ version string (e.g. 3.2.27-47354)")
+    parser.add_argument("--qq-dir", default=None, help="QQ installation directory (for version/appid detection)")
+    parser.add_argument("--version", default=None, help=f"QQ version string (e.g. {DEFAULT_VERSION})")
+    parser.add_argument("--sub-appid", type=int, default=None,
+                        help="Override Linux NTQQ SubAppId/AppIdQrCode in /api/sign/appinfo")
     parser.add_argument("--log-level", default=os.environ.get("LOG_LEVEL", "INFO"),
                         help="Log level: DEBUG, INFO, WARNING, ERROR")
     parser.add_argument("--skip-self-test", action="store_true",
                         help="Skip the startup self-test (not recommended)")
     parser.add_argument("--hybrid", action="store_true",
                         help="Wrap the native provider with HybridSignProvider — caches "
-                             "(X_b1_init, X_b2[1]) per (cmd, MD5(src)) so wrapper.node is "
-                             "called only once per unique input. Subsequent ctr variations "
-                             "computed in pure Python (~10-100x throughput on repeated srcs).")
+                             "(X_b1_init, X_b2[1]) per (cmd, MD5(src)) for legacy 32-byte signs "
+                             "(newer 48-byte QQ builds pass through to native).")
     parser.add_argument("--hybrid-cache",
                         default=os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                               "oracle_cache.json"),
@@ -495,12 +543,24 @@ def main():
         log.error("wrapper.node not found at %s", wrapper_path)
         sys.exit(1)
 
+    search_dirs = [d for d in (args.qq_dir, os.path.dirname(wrapper_path), "/opt/QQ") if d]
+
     # Determine QQ version
     qq_version = args.version
-    if not qq_version and args.qq_dir:
-        qq_version = get_qq_version(args.qq_dir)
     if not qq_version:
-        qq_version = get_qq_version("/opt/QQ")
+        for d in search_dirs:
+            qq_version = get_qq_version(d)
+            if qq_version:
+                break
+
+    # Determine Linux NTQQ protocol SubAppId
+    sub_appid = args.sub_appid
+    if not sub_appid:
+        for d in search_dirs:
+            sub_appid = get_qq_appid(d)
+            if sub_appid:
+                break
+    sub_appid = sub_appid or DEFAULT_SUB_APPID
 
     # Determine offset
     offset = args.offset
@@ -521,15 +581,22 @@ def main():
     native_provider.load()
 
     # Startup self-test — catches broken offsets / missing preload deps
+    self_test_sign_len = None
     if not args.skip_self_test:
         try:
-            native_provider.self_test()
+            self_test_sign_len = native_provider.self_test()
         except Exception:
             log.exception("startup self-test failed — refusing to serve")
             sys.exit(2)
 
     # Optionally wrap with hybrid cache provider
     if args.hybrid:
+        if self_test_sign_len is not None and self_test_sign_len != 32:
+            log.warning(
+                "hybrid cache only supports legacy 32-byte signatures (this wrapper emits %d bytes); "
+                "calls will pass through to native",
+                self_test_sign_len,
+            )
         from hybrid_sign import HybridSignProvider
         provider = HybridSignProvider(native_provider, cache_path=args.hybrid_cache)
         log.info("hybrid sign provider enabled (cache: %s)", args.hybrid_cache)
@@ -546,13 +613,13 @@ def main():
                 log.info("offset 0x%x matches known QQ version %s — using it for appinfo",
                          offset, qq_version)
                 break
-    version_str = qq_version or "3.2.27-47354"
+    version_str = qq_version or DEFAULT_VERSION
 
     log.info("starting sign server on %s:%d", args.host, args.port)
-    log.info("platform=%s version=%s", platform, version_str)
+    log.info("platform=%s version=%s sub_appid=%d", platform, version_str, sub_appid)
     log.info("POST http://%s:%d/ — Lagrange.Core SignServerUrl", args.host, args.port)
 
-    server_class, handler_class = create_app(provider, platform, version_str)
+    server_class, handler_class = create_app(provider, platform, version_str, sub_appid=sub_appid)
     server = server_class((args.host, args.port), handler_class)
 
     try:

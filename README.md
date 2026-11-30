@@ -31,7 +31,7 @@ If your QQ installation is elsewhere, or you only have the `wrapper.node` file:
 python3 sign.py --wrapper /path/to/wrapper.node --port 8080
 ```
 
-The signing function offset is auto-detected. If auto-detection fails, specify it manually with `--offset 0x56D81D1`.
+The signing function offset is auto-detected. If auto-detection fails, specify it manually with `--offset 0x69225AC`.
 
 ### Caching wrapper (`--hybrid`)
 
@@ -47,6 +47,11 @@ python3 sign.py --wrapper ./wrapper.node --port 8080 --hybrid
 
 10–100× throughput on repeated `src` payloads. Cache is persisted at
 `./oracle_cache.json` (override with `--hybrid-cache`).
+
+> **Note (QQ ≥ 3.2.36):** Newer QQ builds emit 48-byte signatures instead of the
+> legacy 32-byte format used by `pure_cipher`. `--hybrid` automatically passes
+> 48-byte outputs through to `wrapper.node` without caching. For the legacy
+> 32-byte hybrid/pure-cipher snapshot, see the `qq-3.2.27` tag.
 
 ### Docker
 
@@ -89,7 +94,7 @@ Response:
 ```json
 {
   "platform": "Linux",
-  "version": "3.2.27-47354",
+  "version": "3.2.36-55123",
   "value": {
     "sign": "AABB...",
     "extra": "CCDD...",
@@ -130,11 +135,12 @@ The suite covers endpoint handlers, malformed input (bad JSON, bad hex, missing
 
 ## Supported QQ Versions
 
-| QQ Version | Offset |
-|-----------|--------|
-| 3.2.27-47354 | `0x56D81D1` |
-| 3.2.19-39038 | `0x5ADE220` |
-| 3.2.18-36497 | `0x59660D0` |
+| QQ Version | Offset | Sign Size |
+|-----------|--------|-----------|
+| 3.2.36-55123 | `0x69225AC` | 48 bytes |
+| 3.2.27-47354 | `0x56D81D1` | 32 bytes |
+| 3.2.19-39038 | `0x5ADE220` | 32 bytes |
+| 3.2.18-36497 | `0x59660D0` | 32 bytes |
 
 Offsets are auto-detected by pattern matching. Use `--offset` to override.
 
