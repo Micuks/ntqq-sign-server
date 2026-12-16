@@ -393,6 +393,7 @@ def create_app(
 
     class SignHandler(BaseHTTPRequestHandler):
         server_version = "NTQQSignServer/1.1"
+        timeout = 10
 
         def do_POST(self):
             parsed = urllib.parse.urlparse(self.path)
